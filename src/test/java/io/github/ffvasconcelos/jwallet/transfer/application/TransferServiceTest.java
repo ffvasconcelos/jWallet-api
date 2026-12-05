@@ -9,6 +9,8 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -206,6 +208,19 @@ class TransferServiceTest {
         @Override
         public Optional<Transfer> findById(UUID id) {
             return Optional.ofNullable(transfers.get(id));
+        }
+
+        @Override
+        public Page<Transfer> findByWalletId(UUID walletId, Pageable pageable) {
+            var matches = transfers.values().stream()
+                    .filter(transfer -> transfer.sourceWalletId().equals(walletId)
+                            || transfer.targetWalletId().equals(walletId))
+                    .sorted(java.util.Comparator.comparing(Transfer::createdAt,
+                            java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+                            .thenComparing(Transfer::id, java.util.Comparator.reverseOrder()))
+                    .toList();
+            var content = matches.stream().skip(pageable.getOffset()).limit(pageable.getPageSize()).toList();
+            return new org.springframework.data.domain.PageImpl<>(content, pageable, matches.size());
         }
 
         @Override

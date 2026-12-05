@@ -30,13 +30,13 @@ public class TransferController {
     @GetMapping
     public ResponseEntity<List<TransferResponse>> listTransfers() {
         List<TransferResponse> response = new ArrayList<>();
-        transferService.getTransfers().forEach(transfer -> response.add(toResponse(transfer)));
+        transferService.getTransfers().forEach(transfer -> response.add(TransferResponse.from(transfer)));
         return ResponseEntity.ok(response);
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<TransferResponse> getTransfer(@PathVariable UUID id) {
-        return ResponseEntity.ok(toResponse(transferService.findTransfer(id)));
+        return ResponseEntity.ok(TransferResponse.from(transferService.findTransfer(id)));
     }
 
     @PostMapping
@@ -50,21 +50,10 @@ public class TransferController {
 
         Transfer transferFinished = this.transferService.transfer(key, command);
 
-        TransferResponse response = toResponse(transferFinished);
+        TransferResponse response = TransferResponse.from(transferFinished);
 
         URI location = URI.create("/transfers/" + transferFinished.id());
         return ResponseEntity.created(location).body(response);
-    }
-
-    private TransferResponse toResponse(Transfer transfer) {
-        return new TransferResponse(
-                transfer.id(),
-                transfer.sourceWalletId(),
-                transfer.targetWalletId(),
-                transfer.amount(),
-                transfer.status(),
-                transfer.createdAt()
-        );
     }
 
 }

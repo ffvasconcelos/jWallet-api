@@ -20,7 +20,7 @@ An educational wallet and transfer API using fictitious BRL amounts. This projec
 - Retrieve a transfer.
 - List a wallet's transfers with pagination.
 
-PostgreSQL connectivity, Liquibase migrations, JPA repositories, and transactional transfers are configured. Persistence and rollback after a flushed write are verified by integration tests. Transfer idempotency and ordered pessimistic wallet locks are implemented and verified against PostgreSQL. Wallet history pagination remains pending.
+PostgreSQL connectivity, Liquibase migrations, JPA repositories, and transactional transfers are configured. Persistence and rollback after a flushed write are verified by integration tests. Transfer idempotency and ordered pessimistic wallet locks are implemented and verified against PostgreSQL. Paginated wallet history is implemented and verified with PostgreSQL.
 
 ## HTTP endpoints
 
@@ -29,6 +29,7 @@ PostgreSQL connectivity, Liquibase migrations, JPA repositories, and transaction
 | GET | `/wallets` | `200 OK`, array of wallet DTOs |
 | POST | `/wallets` | `201 Created`, wallet JSON and `Location: /wallets/{id}` |
 | GET | `/wallets/{id}` | `200 OK`, wallet JSON |
+| GET | `/wallets/{id}/transfers?page=0&size=20` | `200 OK`, paginated incoming and outgoing transfers |
 | GET | `/transfers` | `200 OK`, array of transfer DTOs |
 | POST | `/transfers` | `201 Created`, transfer JSON and `Location: /transfers/{id}` |
 | GET | `/transfers/{id}` | `200 OK`, transfer JSON |
@@ -68,7 +69,60 @@ Collection responses are JSON arrays of the same DTOs used by individual GETs;
 empty collections return `[]` with `200`. Both listings currently return all
 records without pagination or a guaranteed order. Transfer listing fetches the
 source and target wallets using EntityGraph so mapping works after the repository
-session closes. Wallet history pagination is still pending.
+session closes. Wallet history has a separate paginated endpoint described below.
+
+## Paginated wallet history
+
+```bash
+curl -i 'http://localhost:8080/wallets/WALLET_UUID/transfers?page=0&size=20'
+```
+
+The response is a stable API DTO, rather than Spring's internal Page serialization:
+
+```json
+{
+  "content": [],
+  "page": 0,
+  "size": 20,
+  "totalElements": 0,
+  "totalPages": 0,
+  "hasNext": false
+}
+```
+
+Each content item uses TransferResponse: id, sourceWalletId, targetWalletId,
+amount, status and createdAt. The history includes transfers where the requested
+wallet is either source or target, newest first by createdAt DESC and id DESC.
+The ID provides a unique tie-break for equal timestamps. Unrelated transfers are
+excluded from both content and totals.
+
+Spring Data PageRequest, Pageable and Page perform database pagination and metadata
+calculation. The repository uses JPQL with an explicit matching countQuery and an
+EntityGraph for both ManyToOne wallets, so DTO mapping works with open-in-view off.
+The service performs an ordinary wallet lookup and runs in a read-only transaction;
+reading history does not acquire the pessimistic wallet locks used by transfers.
+The repository contract intentionally uses Spring Data pagination types for this
+Spring/JPA project, avoiding a second pagination abstraction.
+
+- page defaults to 0 (zero-based); size defaults to 20.
+- page must be non-negative, and size must be between 1 and 100.
+- Offsets larger than Integer.MAX_VALUE are rejected because JPA pagination uses
+  an integer offset. Invalid values or non-numeric parameters return 400 ProblemDetail.
+- A malformed wallet UUID returns 400; a missing wallet returns 404 ProblemDetail.
+- An existing wallet without history returns 200 with empty content and zero totals.
+- A page beyond the last returns 200 with empty content, preserving filtered totals.
+- Ordering is fixed; no client-selectable sorting is exposed. No Idempotency-Key is needed.
+
+Offset pagination does not preserve a snapshot across HTTP requests. New transfers
+can shift records between pages, and READ COMMITTED does not guarantee that content
+and count observe the same snapshot under concurrent writes. Cursor pagination or
+stronger snapshot requirements are future work if the product needs those guarantees.
+The source/date/id and target/date/id indexes already exist; no migration is needed.
+
+Tests cover both directions, unrelated data, equal timestamps, page boundaries,
+filtered totals, default parameters, limits and ProblemDetail errors. Bruno adds
+source/target history, an empty page beyond the end, invalid pagination and a
+missing wallet, all using the IDs captured by the collection's existing creation flow.
 
 ## Business rules
 
@@ -149,13 +203,23 @@ and `409` ProblemDetail for changed payload. Tests create random wallets and cle
 only their own reservations, transfers and wallets. Integration still uses local
 Docker Compose PostgreSQL; Testcontainers remains a roadmap task.
 
+## Architecture decisions
+
+The API is a single Spring Boot application organized by wallet, transfer and shared
+packages. Controllers handle HTTP and DTOs; services coordinate rules and transactions;
+repository adapters implement database access. JPA annotations and Spring Data page
+types are intentional dependencies in this small learning project. A separate domain
+pagination model would add conversion code without a current requirement.
+Transaction, idempotency, lock ordering and history pagination decisions are documented
+in their respective sections above.
+
 ## Roadmap
 
 ### Day 2 — Persistence and consistency
 
 - Persist wallets and transfers in PostgreSQL with JPA and Liquibase migrations.
 - Make balance updates transactional.
-- Idempotency and ordered wallet locking implemented; add paginated wallet history next.
+- Idempotency, ordered wallet locking and paginated wallet history implemented.
 
 ### Day 3 — Delivery quality
 
@@ -289,5 +353,5 @@ after a simulated failure following an actual SQL flush.
 To execute only the current unit tests:
 
 ```bash
-./mvnw -Dtest=WalletServiceTest,TransferServiceTest test
+./mvnw -Dtest=WalletServiceTest,TransferServiceTest,TransferHistoryServiceTest test
 ```

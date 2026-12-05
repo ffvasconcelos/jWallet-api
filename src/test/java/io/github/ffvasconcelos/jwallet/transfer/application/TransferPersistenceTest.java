@@ -21,6 +21,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -249,6 +251,11 @@ class TransferPersistenceTest {
         @Override
         public Optional<Transfer> findById(UUID id) {
             return delegate.findById(id);
+        }
+
+        @Override
+        public Page<Transfer> findByWalletId(UUID walletId, Pageable pageable) {
+            return delegate.findByWalletId(walletId, pageable);
         }
 
         @Override

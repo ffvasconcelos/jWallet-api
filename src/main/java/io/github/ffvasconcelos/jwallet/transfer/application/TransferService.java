@@ -7,6 +7,9 @@ import io.github.ffvasconcelos.jwallet.wallet.domain.WalletRepository;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.stereotype.Service;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 import java.math.BigDecimal;
 
@@ -72,6 +75,17 @@ public class TransferService {
         Transfer saved = transferRepository.save(transfer);
         idempotencyRepository.complete(idempotencyKey, saved.id());
         return saved;
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Transfer> getWalletHistory(UUID walletId, int page, int size) {
+        if (page < 0 || size < 1 || size > 100 || (long) page * size > Integer.MAX_VALUE) {
+            throw new InvalidPaginationException();
+        }
+        walletRepository.findById(walletId).orElseThrow(() -> new WalletNotFoundException(walletId));
+        PageRequest request = PageRequest.of(page, size,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+        return transferRepository.findByWalletId(walletId, request);
     }
 
     public Iterable<Transfer> getTransfers() {

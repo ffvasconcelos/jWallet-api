@@ -5,6 +5,8 @@ import io.github.ffvasconcelos.jwallet.transfer.domain.InvalidIdempotencyKeyExce
 import io.github.ffvasconcelos.jwallet.transfer.domain.IdempotencyKeyReusedException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.IdempotencyRequestInProgressException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.InvalidTransferAmountException;
+import io.github.ffvasconcelos.jwallet.transfer.domain.InvalidPaginationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.SameWalletTransferException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.TransferNotFoundException;
 import io.github.ffvasconcelos.jwallet.wallet.domain.WalletNotFoundException;
@@ -21,6 +23,16 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(InvalidPaginationException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidPagination(InvalidPaginationException exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidParameter(MethodArgumentTypeMismatchException exception) {
+        return problem(HttpStatus.BAD_REQUEST, "Invalid value for parameter: " + exception.getName());
+    }
 
     @ExceptionHandler(InvalidIdempotencyKeyException.class)
     public ResponseEntity<ProblemDetail> handleInvalidKey(InvalidIdempotencyKeyException exception) {

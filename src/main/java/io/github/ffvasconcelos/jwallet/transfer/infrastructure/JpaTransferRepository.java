@@ -6,6 +6,8 @@ import org.springframework.stereotype.Repository;
 
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 
 @Repository
 public class JpaTransferRepository implements TransferRepository {
@@ -24,6 +26,11 @@ public class JpaTransferRepository implements TransferRepository {
     @Override
     public Transfer save(Transfer transfer) {
         return repository.save(transfer);
+    }
+
+    @Override
+    public Page<Transfer> findByWalletId(UUID walletId, Pageable pageable) {
+        return repository.findByWalletId(walletId, pageable);
     }
 
     @Override
