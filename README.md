@@ -106,11 +106,9 @@ The client must persist its key across retries and restarts.
 
 ### Transaction and concurrency decisions
 
-`transfer_idempotency` is managed through explicit SQL and Liquibase. Its key is
-stored as VARCHAR(128). The UUID-only requirement was cancelled: applied migration
-004 is retained for history, and migration 005 restores the text column and its
-format check, preserving existing reservations. Its primary
-key arbitrates simultaneous attempts using `INSERT ... ON CONFLICT DO NOTHING`.
+`transfer_idempotency` is managed through explicit SQL and Liquibase. Migration
+003 creates its key as VARCHAR(128), with the corresponding format check. Its
+primary key arbitrates simultaneous attempts using `INSERT ... ON CONFLICT DO NOTHING`.
 Under explicit READ COMMITTED isolation, an unsuccessful insert is followed by a
 separate SELECT to read the committed winner. Checking for a key before insertion
 would not by itself prevent a race.
