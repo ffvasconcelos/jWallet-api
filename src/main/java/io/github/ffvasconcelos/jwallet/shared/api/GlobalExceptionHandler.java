@@ -1,6 +1,9 @@
 package io.github.ffvasconcelos.jwallet.shared.api;
 
 import io.github.ffvasconcelos.jwallet.transfer.domain.InsufficientBalanceException;
+import io.github.ffvasconcelos.jwallet.transfer.domain.InvalidIdempotencyKeyException;
+import io.github.ffvasconcelos.jwallet.transfer.domain.IdempotencyKeyReusedException;
+import io.github.ffvasconcelos.jwallet.transfer.domain.IdempotencyRequestInProgressException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.InvalidTransferAmountException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.SameWalletTransferException;
 import io.github.ffvasconcelos.jwallet.transfer.domain.TransferNotFoundException;
@@ -18,6 +21,19 @@ import java.util.stream.Collectors;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
+
+    @ExceptionHandler(InvalidIdempotencyKeyException.class)
+    public ResponseEntity<ProblemDetail> handleInvalidKey(InvalidIdempotencyKeyException exception) {
+        return problem(HttpStatus.BAD_REQUEST, exception.getMessage());
+    }
+
+    @ExceptionHandler({IdempotencyKeyReusedException.class, IdempotencyRequestInProgressException.class})
+    public ResponseEntity<ProblemDetail> handleIdempotencyConflict(RuntimeException exception) {
+        ProblemDetail detail = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+        detail.setProperty("code", exception instanceof IdempotencyKeyReusedException
+                ? "IDEMPOTENCY_KEY_REUSED" : "IDEMPOTENCY_REQUEST_IN_PROGRESS");
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(detail);
+    }
 
     @ExceptionHandler(WalletNotFoundException.class)
     public ResponseEntity<ProblemDetail> handleWalletNotFound(WalletNotFoundException exception) {

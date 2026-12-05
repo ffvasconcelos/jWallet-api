@@ -34,12 +34,12 @@ class TransferServiceTest {
         walletRepository.save(new Wallet(SOURCE_WALLET_ID, new BigDecimal("100.00")));
         walletRepository.save(new Wallet(TARGET_WALLET_ID, new BigDecimal("20.00")));
         transferRepository = new InMemoryTransferRepository();
-        transferService = new TransferService(walletRepository, transferRepository);
+        transferService = new TransferService(walletRepository, transferRepository, new InMemoryIdempotencyRepository());
     }
 
     @Test
     void transfersAmountBetweenDifferentWalletsWhenSourceHasEnoughBalance() {
-        Transfer transfer = transferService.transfer(new TransferCommand(
+        Transfer transfer = transferService.transfer(UUID.randomUUID().toString(), new TransferCommand(
                 SOURCE_WALLET_ID,
                 TARGET_WALLET_ID,
                 new BigDecimal("25.50")
@@ -65,7 +65,7 @@ class TransferServiceTest {
                 new BigDecimal("100.01")
         );
 
-        assertThrows(InsufficientBalanceException.class, () -> transferService.transfer(command));
+        assertThrows(InsufficientBalanceException.class, () -> transferService.transfer(UUID.randomUUID().toString(), command));
         assertEquals(0, transferRepository.transfers.size());
 
         assertEquals(new BigDecimal("100.00"), walletRepository.getRequired(SOURCE_WALLET_ID).balance());
@@ -85,8 +85,8 @@ class TransferServiceTest {
                 new BigDecimal("10.001")
         );
 
-        assertThrows(InvalidTransferAmountException.class, () -> transferService.transfer(zeroAmount));
-        assertThrows(InvalidTransferAmountException.class, () -> transferService.transfer(overPrecisionAmount));
+        assertThrows(InvalidTransferAmountException.class, () -> transferService.transfer(UUID.randomUUID().toString(), zeroAmount));
+        assertThrows(InvalidTransferAmountException.class, () -> transferService.transfer(UUID.randomUUID().toString(), overPrecisionAmount));
         assertEquals(0, transferRepository.transfers.size());
     }
 
@@ -98,13 +98,13 @@ class TransferServiceTest {
                 new BigDecimal("10.00")
         );
 
-        assertThrows(SameWalletTransferException.class, () -> transferService.transfer(command));
+        assertThrows(SameWalletTransferException.class, () -> transferService.transfer(UUID.randomUUID().toString(), command));
         assertEquals(0, transferRepository.transfers.size());
     }
 
     @Test
     void findsExistingTransfer() {
-        Transfer transfer = transferService.transfer(new TransferCommand(
+        Transfer transfer = transferService.transfer(UUID.randomUUID().toString(), new TransferCommand(
                 SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("10.00")
         ));
 
@@ -120,7 +120,7 @@ class TransferServiceTest {
     @Test
     void rejectsNegativeAmountWithoutSavingTransferOrChangingBalances() {
         assertThrows(InvalidTransferAmountException.class,
-                () -> transferService.transfer(new TransferCommand(
+                () -> transferService.transfer(UUID.randomUUID().toString(), new TransferCommand(
                         SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("-1.00")
                 )));
 
@@ -132,12 +132,66 @@ class TransferServiceTest {
     @Test
     void rejectsMissingWalletWithoutSavingTransferOrChangingSourceBalance() {
         assertThrows(WalletNotFoundException.class,
-                () -> transferService.transfer(new TransferCommand(
+                () -> transferService.transfer(UUID.randomUUID().toString(), new TransferCommand(
                         SOURCE_WALLET_ID, UUID.randomUUID(), new BigDecimal("10.00")
                 )));
 
         assertEquals(0, transferRepository.transfers.size());
         assertEquals(new BigDecimal("100.00"), walletRepository.getRequired(SOURCE_WALLET_ID).balance());
+    }
+
+    @Test
+    void replaysBeforeCheckingCurrentBalanceAndNormalizesAmount() {
+        Transfer first = transferService.transfer("replay", new TransferCommand(
+                SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("100")));
+        Transfer replay = transferService.transfer("replay", new TransferCommand(
+                SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("100.00")));
+        assertSame(first, replay);
+        assertEquals(new BigDecimal("100.00"), first.amount());
+        assertEquals(1, transferRepository.transfers.size());
+        assertEquals(new BigDecimal("0.00"), walletRepository.getRequired(SOURCE_WALLET_ID).balance());
+        assertEquals(new BigDecimal("120.00"), walletRepository.getRequired(TARGET_WALLET_ID).balance());
+    }
+
+    @Test
+    void rejectsChangesToEachBusinessFieldWithoutMovingMoreMoney() {
+        TransferCommand original = new TransferCommand(SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("10.00"));
+        transferService.transfer("conflict", original);
+        for (TransferCommand changed : new TransferCommand[]{
+                new TransferCommand(SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("11.00")),
+                new TransferCommand(UUID.randomUUID(), TARGET_WALLET_ID, new BigDecimal("10.00")),
+                new TransferCommand(SOURCE_WALLET_ID, UUID.randomUUID(), new BigDecimal("10.00"))}) {
+            assertThrows(IdempotencyKeyReusedException.class, () -> transferService.transfer("conflict", changed));
+        }
+        assertEquals(1, transferRepository.transfers.size());
+        assertEquals(new BigDecimal("90.00"), walletRepository.getRequired(SOURCE_WALLET_ID).balance());
+        assertEquals(new BigDecimal("30.00"), walletRepository.getRequired(TARGET_WALLET_ID).balance());
+    }
+
+    @Test
+    void differentKeysRepresentDifferentTransfersAndAreCaseSensitive() {
+        TransferCommand command = new TransferCommand(SOURCE_WALLET_ID, TARGET_WALLET_ID, new BigDecimal("10.00"));
+        transferService.transfer("ABC", command);
+        transferService.transfer("abc", command);
+        assertEquals(2, transferRepository.transfers.size());
+        assertEquals(new BigDecimal("80.00"), walletRepository.getRequired(SOURCE_WALLET_ID).balance());
+    }
+
+    @Test
+    void rejectsInvalidKeysBeforeAnyTransfer() {
+        TransferCommand command = new TransferCommand(SOURCE_WALLET_ID, TARGET_WALLET_ID, BigDecimal.ONE);
+        for (String key : new String[]{null, "", " ", "has space", "a\nb", "á", "x".repeat(129)}) {
+            assertThrows(InvalidIdempotencyKeyException.class, () -> transferService.transfer(key, command));
+        }
+        assertEquals(0, transferRepository.transfers.size());
+        assertEquals(new BigDecimal("100.00"), walletRepository.getRequired(SOURCE_WALLET_ID).balance());
+    }
+
+    @Test
+    void acceptsMaximumLengthKey() {
+        TransferCommand command = new TransferCommand(SOURCE_WALLET_ID, TARGET_WALLET_ID, BigDecimal.ONE);
+        Transfer first = transferService.transfer("x".repeat(128), command);
+        assertSame(first, transferService.transfer("x".repeat(128), command));
     }
 
     private static class InMemoryTransferRepository implements TransferRepository {

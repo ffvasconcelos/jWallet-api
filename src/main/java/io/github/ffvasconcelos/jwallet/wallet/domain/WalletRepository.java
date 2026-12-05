@@ -7,6 +7,8 @@ public interface WalletRepository {
 
     Optional<Wallet> findById(UUID walletId);
 
+    Optional<Wallet> findByIdForUpdate(UUID walletId);
+
     Wallet save(Wallet wallet);
 
     Iterable<Wallet> findAll();

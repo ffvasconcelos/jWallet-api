@@ -20,7 +20,7 @@ An educational wallet and transfer API using fictitious BRL amounts. This projec
 - Retrieve a transfer.
 - List a wallet's transfers with pagination.
 
-PostgreSQL connectivity, Liquibase migrations, JPA repositories, and transactional transfers are configured. Persistence and rollback after a flushed write are verified by integration tests. Idempotency and concurrency control are pending.
+PostgreSQL connectivity, Liquibase migrations, JPA repositories, and transactional transfers are configured. Persistence and rollback after a flushed write are verified by integration tests. Transfer idempotency and ordered pessimistic wallet locks are implemented and verified against PostgreSQL. Wallet history pagination remains pending.
 
 ## HTTP endpoints
 
@@ -76,7 +76,80 @@ session closes. Wallet history pagination is still pending.
 2. Source and target wallets must exist and be different.
 3. The source wallet must have sufficient balance.
 4. An invalid request must not change any balance.
-5. Once persistence is introduced, debiting the source, crediting the target, and recording the transfer must happen as one unit of work.
+5. Debiting the source, crediting the target, recording the transfer, and completing its idempotency reservation happen in one database transaction.
+
+## Transfer idempotency
+
+`POST /transfers` requires `Idempotency-Key`, generated and preserved by the caller
+before its first attempt. It identifies one intended transfer; reuse it with the
+same payload after a timeout or lost response. A new intended transfer needs a new
+key. The API accepts 1–128 visible ASCII characters without spaces, is case
+sensitive, and recommends UUIDs. Missing or invalid keys return `400` ProblemDetail.
+
+```bash
+curl -i http://localhost:8080/transfers \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-transfer-001' \
+  -d '{"sourceWalletId":"11111111-1111-1111-1111-111111111111","targetWalletId":"22222222-2222-2222-2222-222222222222","amount":25.50}'
+```
+
+Repeat this request to get `201`, the same transfer ID, body and `Location`, without
+another debit or credit. Source, target and amount identify the payload; JSON field
+order is irrelevant and `25.5` equals `25.50`. Amounts with more than two decimal
+places are rejected, never rounded. Reusing a completed key with different valid
+transfer data returns `409` with `code: IDEMPOTENCY_KEY_REUSED`.
+
+Keys have global scope within `POST /transfers` for this unauthenticated demo and
+are retained without automatic expiry. Introducing authentication will require
+scoping keys to the authenticated caller and authorizing access before replay.
+The client must persist its key across retries and restarts.
+
+### Transaction and concurrency decisions
+
+`transfer_idempotency` is managed through explicit SQL and Liquibase. Its key is
+stored as VARCHAR(128). The UUID-only requirement was cancelled: applied migration
+004 is retained for history, and migration 005 restores the text column and its
+format check, preserving existing reservations. Its primary
+key arbitrates simultaneous attempts using `INSERT ... ON CONFLICT DO NOTHING`.
+Under explicit READ COMMITTED isolation, an unsuccessful insert is followed by a
+separate SELECT to read the committed winner. Checking for a key before insertion
+would not by itself prevent a race.
+
+Reservation, wallet locks, debit, credit, transfer insert and reservation completion
+share one Spring transaction and EntityManager. There is no independently committed
+PROCESSING reservation. Failure rolls everything back, freeing the key; business
+and infrastructure errors are not cached. A later retry can therefore succeed if
+conditions change, and a rolled-back key is not bound to its earlier payload.
+The native completion update flushes the JPA insert first to satisfy its foreign key.
+
+A second caller waits for the key's owner. After commit it replays or reports a
+payload conflict; after rollback it can acquire the reservation and execute. The
+reservation wait is limited by `jwallet.idempotency.lock-timeout-ms` (default 2000).
+A PostgreSQL lock timeout during reservation rolls back the attempt and returns
+`409` with `code: IDEMPOTENCY_REQUEST_IN_PROGRESS`. Retry later using the same key
+and payload. Only this reservation timeout is mapped to that code; other database
+failures are not disguised as idempotency conflicts. Previous lock_timeout settings
+are restored after successful reservation and transaction-local settings disappear
+on rollback. The timeout is not an overall request deadline.
+
+Successful replays happen before any new balance checks. Different keys still
+compete for balances: both wallets are acquired with PESSIMISTIC_WRITE, sequentially
+in Java UUID natural order, before checking funds. All transfer calls follow that
+order. This protects both debits and credits across application instances sharing
+the same PostgreSQL database.
+
+### Verification
+
+Unit tests cover replay, equivalent decimal representations, changed source/target/
+amount, distinct and case-sensitive keys, invalid keys and the 128-character limit.
+PostgreSQL integration tests cover committed replay in a fresh transaction,
+rollback after actual SQL flush and retry with the same key, business rejection,
+four simultaneous requests for one key, two keys competing for insufficient funds,
+and a held reservation timing out followed by successful retry after owner rollback.
+HTTP tests cover the required header, identical response and Location on replay,
+and `409` ProblemDetail for changed payload. Tests create random wallets and clean
+only their own reservations, transfers and wallets. Integration still uses local
+Docker Compose PostgreSQL; Testcontainers remains a roadmap task.
 
 ## Roadmap
 
@@ -84,7 +157,7 @@ session closes. Wallet history pagination is still pending.
 
 - Persist wallets and transfers in PostgreSQL with JPA and Liquibase migrations.
 - Make balance updates transactional.
-- Add idempotency and concurrency protection.
+- Idempotency and ordered wallet locking implemented; add paginated wallet history next.
 
 ### Day 3 — Delivery quality
 
@@ -139,7 +212,7 @@ Inside `psql`, use `\conninfo` to inspect the connection, `\dt` to list tables,
 and `\q` to exit.
 
 Liquibase applies versioned changelogs before Hibernate validates the schema
-(`ddl-auto=validate`). The database contains `wallets`, `transfers`, and Liquibase's
+(`ddl-auto=validate`). The database contains `wallets`, `transfers`, `transfer_idempotency`, and Liquibase's
 `databasechangelog` and `databasechangeloglock` tracking tables.
 Services use JPA repositories. The `demo` profile creates sample wallets only
 when their identifiers are absent, preserving existing balances. Transfer
@@ -173,6 +246,10 @@ use a fresh filename for each generation attempt.
    explicitly in `002-business-checks.sql`. Review and write corresponding SQL
    changesets when those entity constraints change. Renames and data migrations
    also need explicit review.
+The `transfer_idempotency` table is intentionally SQL-managed and has no JPA entity.
+Hibernate diff generation may suggest dropping it or its constraints: preserve it
+when reviewing candidates. Changes to this table require explicit SQL migrations.
+
 5. Move the reviewed file into `src/main/resources/db/changelog` and add an
    ordered include in `db.changelog-master.xml`, for example:
 

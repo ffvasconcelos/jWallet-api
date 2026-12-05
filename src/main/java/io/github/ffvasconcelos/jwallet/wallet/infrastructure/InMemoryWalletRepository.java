@@ -21,6 +21,11 @@ public class InMemoryWalletRepository implements WalletRepository {
     }
 
     @Override
+    public Optional<Wallet> findByIdForUpdate(UUID walletId) {
+        return findById(walletId);
+    }
+
+    @Override
     public Wallet save(Wallet wallet) {
         wallets.put(wallet.id(), wallet);
         return wallet;

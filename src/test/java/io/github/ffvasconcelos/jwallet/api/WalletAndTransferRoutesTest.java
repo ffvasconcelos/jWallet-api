@@ -37,6 +37,9 @@ class WalletAndTransferRoutesTest {
     @AfterEach
     void cleanUp() {
         for (UUID id : walletIds) {
+            jdbc.update("DELETE FROM transfer_idempotency WHERE source_wallet_id = ? OR target_wallet_id = ?", id, id);
+        }
+        for (UUID id : walletIds) {
             jdbc.update("DELETE FROM transfers WHERE source_wallet_id = ? OR target_wallet_id = ?", id, id);
         }
         for (UUID id : walletIds) {
@@ -91,7 +94,7 @@ class WalletAndTransferRoutesTest {
     void retrievesPersistedTransferWithWalletIdsAndTimestamp() throws Exception {
         UUID sourceId = createWallet("100.00");
         UUID targetId = createWallet("20.00");
-        MvcResult created = mvc.perform(post("/transfers").contentType(MediaType.APPLICATION_JSON)
+        MvcResult created = mvc.perform(post("/transfers").header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"sourceWalletId":"%s","targetWalletId":"%s","amount":25.50}
                                 """.formatted(sourceId, targetId)))
@@ -143,7 +146,7 @@ class WalletAndTransferRoutesTest {
     void listsTransfersWithWalletIdsOutsidePersistenceSession() throws Exception {
         UUID sourceId = createWallet("100.00");
         UUID targetId = createWallet("20.00");
-        MvcResult created = mvc.perform(post("/transfers").contentType(MediaType.APPLICATION_JSON)
+        MvcResult created = mvc.perform(post("/transfers").header("Idempotency-Key", UUID.randomUUID().toString()).contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"sourceWalletId":"%s","targetWalletId":"%s","amount":25.50}
                                 """.formatted(sourceId, targetId)))
@@ -165,6 +168,41 @@ class WalletAndTransferRoutesTest {
                 .andExpect(jsonPath("$[?(@.id == '%s')].createdAt", transferId).isNotEmpty())
                 .andExpect(jsonPath("$[*].sourceWallet").isEmpty())
                 .andExpect(jsonPath("$[*].targetWallet").isEmpty());
+    }
+
+    @Test
+    void replaysSameHttpResponseAndRejectsChangedPayload() throws Exception {
+        UUID source = createWallet("100.00");
+        UUID target = createWallet("20.00");
+        String key = UUID.randomUUID().toString();
+        String body = "{\"sourceWalletId\":\"%s\",\"targetWalletId\":\"%s\",\"amount\":25.50}".formatted(source, target);
+        var first = mvc.perform(post("/transfers").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andReturn();
+        mvc.perform(post("/transfers").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("25.50", "25.5")))
+                .andExpect(status().isCreated())
+                .andExpect(header().string("Location", first.getResponse().getHeader("Location")))
+                .andExpect(content().json(first.getResponse().getContentAsString()));
+        mvc.perform(post("/transfers").header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("25.50", "26.00")))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_KEY_REUSED"));
+        assertEquals(0, new BigDecimal("74.50").compareTo(jdbc.queryForObject(
+                "SELECT balance FROM wallets WHERE id = ?", BigDecimal.class, source)));
+    }
+
+    @Test
+    void requiresValidIdempotencyKey() throws Exception {
+        String body = "{\"sourceWalletId\":\"%s\",\"targetWalletId\":\"%s\",\"amount\":1}".formatted(UUID.randomUUID(), UUID.randomUUID());
+        mvc.perform(post("/transfers").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        for (String key : new String[]{"", "has space", "x".repeat(129)}) {
+            mvc.perform(post("/transfers").header("Idempotency-Key", key)
+                    .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isBadRequest());
+        }
     }
 
     private UUID createWallet(String balance) {

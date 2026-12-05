@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -39,14 +40,15 @@ public class TransferController {
     }
 
     @PostMapping
-    public ResponseEntity<TransferResponse> transfer(@Valid @RequestBody CreateTransferRequest transfer) {
+    public ResponseEntity<TransferResponse> transfer(@RequestHeader(value = "Idempotency-Key", required = false) String key,
+            @Valid @RequestBody CreateTransferRequest transfer) {
         TransferCommand command = new TransferCommand(
                 transfer.sourceWalletId(),
                 transfer.targetWalletId(),
                 transfer.amount()
         );
 
-        Transfer transferFinished = this.transferService.transfer(command);
+        Transfer transferFinished = this.transferService.transfer(key, command);
 
         TransferResponse response = toResponse(transferFinished);
 

@@ -21,6 +21,11 @@ public class JpaWalletRepository implements WalletRepository {
     }
 
     @Override
+    public Optional<Wallet> findByIdForUpdate(UUID walletId) {
+        return repository.findLockedById(walletId);
+    }
+
+    @Override
     public Wallet save(Wallet wallet) {
         return repository.save(wallet);
     }
