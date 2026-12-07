@@ -4,7 +4,7 @@ import io.github.ffvasconcelos.jwallet.wallet.application.WalletService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
+import io.github.ffvasconcelos.jwallet.support.PostgresIntegrationTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 // No surrounding test transaction: exercise the real HTTP and persistence boundaries.
-@SpringBootTest
+@PostgresIntegrationTest
 @AutoConfigureMockMvc
 class WalletAndTransferRoutesTest {
 

@@ -7,6 +7,7 @@ An educational wallet and transfer API using fictitious BRL amounts. This projec
 - Java 21
 - Spring Boot 4.1.1
 - Maven Wrapper
+- Testcontainers 2.0.5 (PostgreSQL integration tests)
 - Spring Web MVC and Bean Validation
 - Spring Data JPA / Hibernate
 - PostgreSQL 17 (Docker Compose)
@@ -200,8 +201,8 @@ four simultaneous requests for one key, two keys competing for insufficient fund
 and a held reservation timing out followed by successful retry after owner rollback.
 HTTP tests cover the required header, identical response and Location on replay,
 and `409` ProblemDetail for changed payload. Tests create random wallets and clean
-only their own reservations, transfers and wallets. Integration still uses local
-Docker Compose PostgreSQL; Testcontainers remains a roadmap task.
+only their own reservations, transfers and wallets. Integration uses temporary PostgreSQL 17.11 containers managed by Spring Boot.
+The local Compose database and its credentials are not used by tests.
 
 ## Architecture decisions
 
@@ -223,7 +224,7 @@ in their respective sections above.
 
 ### Day 3 — Delivery quality
 
-- Add HTTP and PostgreSQL integration tests.
+- HTTP and PostgreSQL integration tests run with Testcontainers.
 - Provide Docker Compose and a GitHub Actions workflow.
 - Complete usage documentation and architectural decisions.
 
@@ -338,19 +339,42 @@ migrations using the master changelog, then Hibernate validates table mappings.
 The Maven connection uses `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` from
 `.env`; `DB_URL` overrides are currently supported only by Spring.
 
-With PostgreSQL running, execute the tests:
+## Testing
+
+Use JDK 21 and start Docker Desktop (or another Testcontainers-compatible Docker
+runtime), then run:
 
 ```bash
-./mvnw test
+./mvnw -version
+./mvnw clean verify
 ```
 
-The context test, `TransferPersistenceTest`, and `WalletAndTransferRoutesTest`
-require the local PostgreSQL database.
-The persistence tests create wallets with random UUIDs and remove only their own
-rows. They verify committed balances, the transfer creation timestamp, and rollback
-after a simulated failure following an actual SQL flush.
+Maven must report Java 21. Set JAVA_HOME to your JDK 21 installation if needed.
+No Compose services, `.env` file, DB_* credentials or manually created database
+are required for tests. The first run downloads the test dependencies and Docker
+images, so it needs network access.
 
-To execute only the current unit tests:
+`PostgresIntegrationTest` imports a shared test configuration and disables the
+application's `.env` import. `PostgresTestConfiguration` declares a PostgreSQL
+17.11 container with a test-only database and credentials. `@ServiceConnection`
+supplies JDBC and Liquibase connection details, taking precedence over application
+connection properties. Docker assigns a free host port; no volume or fixed port
+from Compose is used. Spring starts a container per cached application context
+and stops it when that context closes. Contexts with the same configuration may
+share a container. Container reuse between Maven executions is not enabled.
+
+Liquibase applies the real migrations to each new test database and Hibernate
+validates the schema. The context test checks that the datasource points to the
+container and that all eight changesets were applied. Persistence and HTTP tests
+exercise commits, rollback after a SQL flush, idempotency, concurrency and history
+pagination against PostgreSQL. They retain cleanup of their own fixtures so tests
+sharing a context do not depend on execution order.
+
+The integration classes keep their `*Test` names and run through Maven Surefire
+alongside unit tests, so both `./mvnw test` and `./mvnw verify` include them. Docker
+must be available: integration failures are not silently skipped.
+
+To execute only the current unit tests, without Docker:
 
 ```bash
 ./mvnw -Dtest=WalletServiceTest,TransferServiceTest,TransferHistoryServiceTest test
