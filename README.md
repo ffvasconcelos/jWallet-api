@@ -245,7 +245,34 @@ Set `DB_PASSWORD` in `.env` to a local password. The file is ignored by Git;
 `.env.example` documents the required variables. Keep the file in simple
 `KEY=value` format, without `export` or shell expressions.
 
-From the project root, start PostgreSQL and the application:
+From the project root, build and start the API and PostgreSQL together:
+
+```bash
+docker compose up --build -d
+```
+
+The API listens at http://localhost:8080. Compose waits for PostgreSQL's health
+check before starting the API; Liquibase then applies migrations during application
+startup. Allow application startup to finish before sending requests. The image
+build uses Maven and JDK 21 and runs on JRE 21, so Java and Maven are not required
+on the host for this mode. Image packaging skips tests; run the full test suite
+separately as described below.
+
+Compose reads `.env` for variable substitution and passes only the database URL,
+username and password to the API. The JDBC URL uses `postgres:5432` inside the
+Docker network regardless of the database's published host port. `.env` is excluded
+from the build context and is not copied into the image. The default profile does
+not seed demo wallets; create wallets through POST /wallets.
+
+```bash
+docker compose logs -f api
+docker compose stop
+```
+
+Stopping services preserves the database volume.
+
+Alternatively, with Java 21 installed, start PostgreSQL in Docker and run the
+application on the host with the demo profile:
 
 ```bash
 docker compose up -d --wait postgres
