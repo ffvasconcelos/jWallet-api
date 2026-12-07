@@ -248,7 +248,7 @@ Set `DB_PASSWORD` in `.env` to a local password. The file is ignored by Git;
 From the project root, build and start the API and PostgreSQL together:
 
 ```bash
-docker compose up --build -d
+docker compose up --build -d --wait
 ```
 
 The API listens at http://localhost:8080. Compose waits for PostgreSQL's health
@@ -269,7 +269,13 @@ docker compose logs -f api
 docker compose stop
 ```
 
-Stopping services preserves the database volume.
+Stopping services preserves the database volume. Open http://localhost:8080/actuator/health in your browser. A healthy application
+returns HTTP 200 with `"status":"UP"` in its JSON response (health group names
+may also be included). The status includes PostgreSQL connectivity;
+unhealthy dependencies can produce HTTP 503. Health details are not exposed.
+Compose checks this endpoint every 10 seconds, with a 30-second startup grace
+period and three consecutive failures before marking the API unhealthy.
+`docker compose ps` shows the API and database health status.
 
 Alternatively, with Java 21 installed, start PostgreSQL in Docker and run the
 application on the host with the demo profile:
