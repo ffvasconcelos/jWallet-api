@@ -10,7 +10,7 @@
     </parent>
     <groupId>io.github.ffvasconcelos</groupId>
     <artifactId>jWallet</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
+    <version>1.0.0</version>
     <name>jWallet-api</name>
     <description>jWallet-api</description>
     <url/>
