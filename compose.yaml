@@ -21,6 +21,24 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+  api:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-jwallet}
+      DB_USER: ${DB_USER:-jwallet}
+      DB_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--spider", "--timeout=3", "http://127.0.0.1:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
 
 volumes:
   postgres_data:
