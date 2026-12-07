@@ -225,7 +225,8 @@ in their respective sections above.
 ### Day 3 — Delivery quality
 
 - HTTP and PostgreSQL integration tests run with Testcontainers.
-- Provide Docker Compose and a GitHub Actions workflow.
+- Docker Compose runs the API and PostgreSQL with health checks.
+- GitHub Actions workflow is implemented; its first successful remote run still needs verification.
 - Complete usage documentation and architectural decisions.
 
 ### Day 4 — Optional improvements
@@ -412,3 +413,51 @@ To execute only the current unit tests, without Docker:
 ```bash
 ./mvnw -Dtest=WalletServiceTest,TransferServiceTest,TransferHistoryServiceTest test
 ```
+
+## Continuous integration
+
+The workflow in `.github/workflows/ci.yml` is named **Java CI**, with a stable
+**Build and test** job/check name. It uses an Ubuntu 24.04 GitHub-hosted runner,
+Temurin Java 21 and the Maven Wrapper configured in this repository. Maven
+artifacts are cached using the POM and wrapper configuration as the cache key.
+
+The workflow runs on pushes to `main`, `develop`, `feature/**`, `release/**` and
+`hotfix/**`, and on pull requests targeting `main` or `develop`. Pull requests
+also run again when new commits are pushed. `workflow_dispatch` supports manual
+execution once the workflow is present on the default branch. Trigger filters
+can be adjusted in the workflow's `on` section.
+
+The build checks Java/Maven and Docker availability, then runs:
+
+```bash
+./mvnw --batch-mode --no-transfer-progress clean verify
+```
+
+This compiles the code, runs both unit and PostgreSQL integration tests, and
+packages an executable Spring Boot JAR. Testcontainers uses Docker on the runner;
+no Compose services, `.env`, repository database secrets or external database are
+needed. A failing test fails the job. The workflow does not skip integration
+tests and does not set `continue-on-error` for verification.
+
+Surefire reports are retained as the `test-reports` artifact for seven days,
+including after a failed build when reports exist. A successful job also uploads
+the executable JAR as `jwallet-jar` for seven days. The workflow has read-only
+repository permissions, a 20-minute job timeout, and cancels obsolete executions
+for the same event and ref when a newer run starts. It does not deploy the API.
+
+### Enabling and reviewing CI on GitHub
+
+1. Commit and push the feature branch, then open a pull request into `develop`.
+2. Ensure repository Settings > Actions > General permits GitHub Actions and
+   the official `actions/checkout`, `actions/setup-java` and `actions/upload-artifact`
+   actions used by the workflow.
+3. Open Actions > Java CI (or the pull request checks) and verify the first remote
+   execution, test count, build outcome and downloadable artifacts.
+4. After the check has run, select **Build and test** as a required check in the
+   branch rules for `develop` and `main` if merges must require passing CI.
+5. Integrate the workflow into `main` before expecting the manual **Run workflow**
+   button on the default branch. Automatic push/PR triggers are already in YAML;
+   no second Maven workflow needs to be created through the GitHub template.
+
+Local validation does not establish that a GitHub Actions execution passed.
+Record the first successful remote run in the project roadmap after reviewing it.
